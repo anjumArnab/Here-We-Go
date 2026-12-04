@@ -3,6 +3,15 @@ class AppConstants {
   AppConstants._();
 
   // Socket connection
+
+  /// Server URL prefilled in the connect form. Defaults to the Android
+  /// emulator's alias for the host PC; override it at build time:
+  /// `flutter run --dart-define=SERVER_URL=https://xxxx.ngrok-free.app`
+  static const String defaultServerUrl = String.fromEnvironment(
+    'SERVER_URL',
+    defaultValue: 'http://10.0.2.2:3000',
+  );
+
   static const int socketReconnectionAttempts = 5;
   static const int socketReconnectionDelayMs = 1000;
   static const int socketTimeoutMs = 10000;

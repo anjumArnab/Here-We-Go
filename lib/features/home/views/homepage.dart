@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/constants/app_constants.dart';
 import '../../map/data/map_marker_data.dart';
 import '../../chat/providers/chat_provider.dart';
 import '../../connection/providers/connection_provider.dart';
@@ -55,6 +56,7 @@ class _HomepageState extends ConsumerState<Homepage> {
   @override
   void initState() {
     super.initState();
+    _serverUrlController.text = AppConstants.defaultServerUrl;
     _setupListeners();
     unawaited(_initializeApp());
   }

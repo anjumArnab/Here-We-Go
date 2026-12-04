@@ -60,6 +60,7 @@ test/                # unit tests mirroring lib/
 
 - Start the `herewego-server` by running `npm run dev`.
 - Use ngrok to expose the local server to the internet by running `ngrok http 3000` (the backend runs on port 3000).
+- Optionally prefill the server URL by launching with `flutter run --dart-define=SERVER_URL=<your ngrok URL>`. Without it, type the URL into the connect form.
 - Launch the application, connect it to the server, and enable location sharing with other users.
 - Set up the following Node.js server to test real-time location sharing, route visualization, and messaging functionality.
 
