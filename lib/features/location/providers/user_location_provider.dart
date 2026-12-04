@@ -1,165 +1,133 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
-import '../data/user_location_handler.dart';
+import '../../../core/providers/service_providers.dart';
+import '../../map/data/map_marker_data.dart';
 import '../data/location_result.dart';
 import '../data/user_location.dart';
-import '../../map/data/map_marker_data.dart';
+import '../data/user_location_handler.dart';
+import 'user_location_state.dart';
 
-class UserLocationProvider extends ChangeNotifier {
-  final UserLocationHandler _userLocationHandler;
+final userLocationProvider =
+    NotifierProvider<UserLocationNotifier, UserLocationState>(
+      UserLocationNotifier.new,
+    );
 
-  UserLocationProvider(this._userLocationHandler);
+class UserLocationNotifier extends Notifier<UserLocationState> {
+  UserLocationHandler get _handler => ref.read(userLocationHandlerProvider);
 
-  // State
-  bool _isLoadingLocation = false;
-  bool _locationPermissionGranted = false;
-  String? _locationError;
-
-  // Continuous tracking state
   StreamSubscription<LatLng>? _trackingSubscription;
-  bool _isTracking = false;
 
-  // Getters
-  LatLng? get currentLocation => _userLocationHandler.currentLocation;
-  bool get isLoadingLocation => _isLoadingLocation;
-  bool get locationPermissionGranted => _locationPermissionGranted;
-  String? get locationError => _locationError;
-  bool get isTracking => _isTracking;
+  @override
+  UserLocationState build() {
+    ref.onDispose(() {
+      _trackingSubscription?.cancel();
+      _trackingSubscription = null;
+      _handler.stopContinuousTracking();
+    });
+
+    return UserLocationState(currentLocation: _handler.currentLocation);
+  }
 
   Future<LocationResult> getCurrentLocation() async {
-    _isLoadingLocation = true;
-    _locationError = null;
-    notifyListeners();
+    state = state.copyWith(isLoadingLocation: true, clearError: true);
 
-    final result = await _userLocationHandler.getCurrentLocation();
+    final result = await _handler.getCurrentLocation();
 
-    _isLoadingLocation = false;
-    _locationPermissionGranted = result.isSuccess;
-
-    if (!result.isSuccess) {
-      _locationError = result.error;
-    }
-
-    notifyListeners();
+    // The handler falls back to a default location on failure, so the current
+    // location is set either way.
+    state = UserLocationState(
+      currentLocation: _handler.currentLocation,
+      isLoadingLocation: false,
+      locationPermissionGranted: result.isSuccess,
+      locationError: result.isSuccess ? null : result.error,
+      isTracking: state.isTracking,
+    );
     return result;
   }
 
   LocationResult setDefaultLocation() {
-    final result = _userLocationHandler.setDefaultLocation();
-    _locationPermissionGranted = false;
-    notifyListeners();
+    final result = _handler.setDefaultLocation();
+    state = state.copyWith(
+      currentLocation: _handler.currentLocation,
+      locationPermissionGranted: false,
+    );
     return result;
   }
 
-  /// Start continuous location tracking
+  /// Start continuous location tracking. Returns null without permission.
   Stream<LatLng>? startContinuousTracking({
     Duration interval = const Duration(seconds: 5),
     int distanceFilter = 5,
-    Function(LatLng)? onLocationUpdate,
+    void Function(LatLng)? onLocationUpdate,
   }) {
-    if (!_locationPermissionGranted) {
-      _locationError = 'Location permission not granted';
-      notifyListeners();
+    if (!state.locationPermissionGranted) {
+      state = state.copyWith(locationError: 'Location permission not granted');
       return null;
     }
 
     // Stop any existing tracking
     stopContinuousTracking();
 
-    _isTracking = true;
-    notifyListeners();
+    state = state.copyWith(isTracking: true);
 
-    // Start tracking from handler
-    final stream = _userLocationHandler.startContinuousTracking(
+    final stream = _handler.startContinuousTracking(
       interval: interval,
       distanceFilter: distanceFilter,
     );
 
-    // Subscribe to updates
     _trackingSubscription = stream.listen(
-      (LatLng location) {
-        // Notify listeners about location change
-        notifyListeners();
-
-        // Call optional callback
-        if (onLocationUpdate != null) {
-          onLocationUpdate(location);
-        }
+      (location) {
+        state = state.copyWith(currentLocation: location);
+        onLocationUpdate?.call(location);
       },
-      onError: (error) {
-        _locationError = 'Location tracking error: $error';
-        _isTracking = false;
-        notifyListeners();
+      onError: (Object error) {
+        state = state.copyWith(
+          locationError: 'Location tracking error: $error',
+          isTracking: false,
+        );
       },
-      onDone: () {
-        _isTracking = false;
-        notifyListeners();
-      },
+      onDone: () => state = state.copyWith(isTracking: false),
     );
 
     return stream;
   }
 
-  /// Stop continuous location tracking
   void stopContinuousTracking() {
     _trackingSubscription?.cancel();
     _trackingSubscription = null;
 
-    _userLocationHandler.stopContinuousTracking();
+    _handler.stopContinuousTracking();
 
-    _isTracking = false;
-    notifyListeners();
+    state = state.copyWith(isTracking: false);
   }
 
-  /// Check if location permissions are granted
-  Future<bool> hasLocationPermission() async {
-    return await _userLocationHandler.hasLocationPermission();
-  }
+  Future<bool> hasLocationPermission() => _handler.hasLocationPermission();
 
-  /// Check if location services are enabled
-  Future<bool> isLocationServiceEnabled() async {
-    return await _userLocationHandler.isLocationServiceEnabled();
-  }
+  Future<bool> isLocationServiceEnabled() => _handler.isLocationServiceEnabled();
 
-  /// Refresh location permission status
   Future<void> refreshPermissionStatus() async {
-    _locationPermissionGranted = await hasLocationPermission();
-    notifyListeners();
+    final granted = await hasLocationPermission();
+    state = state.copyWith(locationPermissionGranted: granted);
   }
 
   List<MapMarkerData> generateUserMarkerData({
     required Map<String, UserLocation> userLocations,
     required String? currentUserId,
   }) {
-    return _userLocationHandler.generateUserMarkerData(
+    return _handler.generateUserMarkerData(
       userLocations: userLocations,
       currentUserId: currentUserId,
-      hasLocationPermission: _locationPermissionGranted,
+      hasLocationPermission: state.locationPermissionGranted,
     );
   }
 
-  LatLng getFocusLocationForUser(UserLocation userLocation) {
-    return _userLocationHandler.getFocusLocationForUser(userLocation);
-  }
+  LatLng getFocusLocationForUser(UserLocation userLocation) =>
+      _handler.getFocusLocationForUser(userLocation);
 
-  LatLng? getFocusLocationForCurrent() {
-    return _userLocationHandler.getFocusLocationForCurrent();
-  }
+  LatLng? getFocusLocationForCurrent() => _handler.getFocusLocationForCurrent();
 
-  String formatTimestamp(String timestamp) {
-    return _userLocationHandler.formatTimestamp(timestamp);
-  }
+  String formatTimestamp(String timestamp) => _handler.formatTimestamp(timestamp);
 
-  void clearLocationError() {
-    _locationError = null;
-    notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    stopContinuousTracking();
-    _userLocationHandler.dispose();
-    super.dispose();
-  }
+  void clearLocationError() => state = state.copyWith(clearError: true);
 }

@@ -1,119 +1,72 @@
-import 'dart:async';
-import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/providers/service_providers.dart';
 import '../data/chat_service.dart';
-import '../data/chat_message.dart';
+import 'chat_state.dart';
 
-class ChatProvider extends ChangeNotifier {
-  final ChatService _chatService;
+final chatProvider = NotifierProvider<ChatNotifier, ChatState>(
+  ChatNotifier.new,
+);
 
-  // Stream subscriptions
-  StreamSubscription<ChatMessage>? _newMessageSubscription;
-  StreamSubscription<List<ChatMessage>>? _allMessagesSubscription;
-  StreamSubscription<int>? _unreadCountSubscription;
-  StreamSubscription<String>? _errorSubscription;
-
-  // State
-  List<ChatMessage> _messages = [];
-  int _unreadCount = 0;
-  String? _lastError;
-  bool _isInitialized = false;
-
-  // Getters
-  List<ChatMessage> get messages => List.unmodifiable(_messages);
-  int get unreadCount => _unreadCount;
-  String? get lastError => _lastError;
-  bool get isInitialized => _isInitialized;
-  String? get currentUserId => _chatService.currentUserId;
-
-  ChatProvider(this._chatService) {
-    _setupListeners();
-  }
-
-  void _setupListeners() {
-    _newMessageSubscription = _chatService.newMessageStream.listen((message) {
-      _messages = _chatService.messages;
-      notifyListeners();
-    });
-
-    _allMessagesSubscription = _chatService.allMessagesStream.listen((messages) {
-      _messages = messages;
-      notifyListeners();
-    });
-
-    _unreadCountSubscription = _chatService.unreadCountStream.listen((count) {
-      _unreadCount = count;
-      notifyListeners();
-    });
-
-    _errorSubscription = _chatService.errorStream.listen((error) {
-      _lastError = error;
-      notifyListeners();
-    });
-  }
-
-  // Initialize for the joined room
-  void initialize({
-    required String roomId,
-    required String userId,
-  }) {
-    _chatService.initialize(
-      roomId: roomId,
-      userId: userId,
-    );
-    _isInitialized = true;
-    _messages = _chatService.messages;
-    _unreadCount = _chatService.unreadCount;
-    notifyListeners();
-  }
-
-  // Send message
-  Future<bool> sendMessage(String message) async {
-    final success = await _chatService.sendMessage(message);
-    return success;
-  }
-
-  // Request chat history
-  Future<void> requestChatHistory() async {
-    await _chatService.requestChatHistory();
-  }
-
-  // Clear unread count
-  void clearUnreadCount() {
-    _chatService.clearUnreadCount();
-    _unreadCount = 0;
-    notifyListeners();
-  }
-
-  // Clear messages
-  void clearMessages() {
-    _chatService.clearMessages();
-    _messages = [];
-    notifyListeners();
-  }
-
-  // Reset provider
-  void reset() {
-    _chatService.reset();
-    _messages = [];
-    _unreadCount = 0;
-    _isInitialized = false;
-    _lastError = null;
-    notifyListeners();
-  }
-
-  // Clear error
-  void clearLastError() {
-    _lastError = null;
-    notifyListeners();
-  }
+class ChatNotifier extends Notifier<ChatState> {
+  ChatService get _service => ref.read(chatServiceProvider);
 
   @override
-  void dispose() {
-    _newMessageSubscription?.cancel();
-    _allMessagesSubscription?.cancel();
-    _unreadCountSubscription?.cancel();
-    _errorSubscription?.cancel();
-    _chatService.dispose();
-    super.dispose();
+  ChatState build() {
+    final service = _service;
+
+    final subscriptions = [
+      service.newMessageStream.listen(
+        (_) => state = state.copyWith(messages: service.messages),
+      ),
+      service.allMessagesStream.listen(
+        (messages) => state = state.copyWith(messages: messages),
+      ),
+      service.unreadCountStream.listen(
+        (count) => state = state.copyWith(unreadCount: count),
+      ),
+      service.errorStream.listen(
+        (error) => state = state.copyWith(lastError: error),
+      ),
+    ];
+    ref.onDispose(() {
+      for (final subscription in subscriptions) {
+        subscription.cancel();
+      }
+    });
+
+    return const ChatState();
   }
+
+  /// Start chatting in the joined room.
+  void initialize({required String roomId, required String userId}) {
+    _service.initialize(roomId: roomId, userId: userId);
+    state = state.copyWith(
+      isInitialized: true,
+      messages: _service.messages,
+      unreadCount: _service.unreadCount,
+      currentUserId: _service.currentUserId,
+    );
+  }
+
+  Future<bool> sendMessage(String message) => _service.sendMessage(message);
+
+  Future<void> requestChatHistory() => _service.requestChatHistory();
+
+  void clearUnreadCount() {
+    _service.clearUnreadCount();
+    state = state.copyWith(unreadCount: 0);
+  }
+
+  void clearMessages() {
+    _service.clearMessages();
+    state = state.copyWith(messages: const []);
+  }
+
+  /// Forget the room, e.g. after disconnecting.
+  void reset() {
+    _service.reset();
+    state = const ChatState();
+  }
+
+  void clearLastError() => state = state.copyWith(clearError: true);
 }

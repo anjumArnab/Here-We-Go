@@ -1,122 +1,70 @@
-import 'dart:async';
-import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
-import '../data/navigation_service.dart';
-import '../data/navigation_state.dart';
-import '../data/navigation_metrics.dart';
+import '../../../core/providers/service_providers.dart';
 import '../../location/data/user_location.dart';
+import '../data/navigation_service.dart';
+import 'navigation_ui_state.dart';
 
-class NavigationProvider extends ChangeNotifier {
-  final NavigationService _navigationService;
+final navigationProvider =
+    NotifierProvider<NavigationNotifier, NavigationUiState>(
+      NavigationNotifier.new,
+    );
 
-  // Stream subscriptions
-  StreamSubscription<NavigationState>? _stateSubscription;
-  StreamSubscription<NavigationMetrics>? _metricsSubscription;
-  StreamSubscription<String>? _errorSubscription;
+class NavigationNotifier extends Notifier<NavigationUiState> {
+  NavigationService get _service => ref.read(navigationServiceProvider);
 
-  // State
-  NavigationState _state = NavigationState.idle();
-  NavigationMetrics? _metrics;
-  String? _lastError;
-  bool _arrivedFlagShown = false;
+  @override
+  NavigationUiState build() {
+    final service = _service;
 
-  // Getters
-  NavigationState get state => _state;
-  NavigationMetrics? get metrics => _metrics;
-  String? get lastError => _lastError;
-
-  // Status getters
-  bool get isNavigating => _state.isNavigating;
-  bool get isRerouting => _state.isRerouting;
-  bool get isIdle => _state.isIdle;
-  bool get hasArrived => _state.hasArrived && !_arrivedFlagShown;
-  bool get isActive => _state.isActive;
-
-  // Data getters
-  UserLocation? get destination => _state.destination;
-  String? get destinationUserId => _state.destinationUserId;
-  List<LatLng>? get currentRoute => 
-      _state.currentRoute.isEmpty ? null : _state.currentRoute;
-  double get distanceRemaining => _state.distanceRemaining;
-  double? get estimatedTimeArrival => _state.estimatedTimeArrival;
-
-  NavigationProvider(this._navigationService) {
-    _setupListeners();
-  }
-
-  void _setupListeners() {
-    _stateSubscription = _navigationService.stateStream.listen((newState) {
-      _state = newState;
-      
-      // Reset arrived flag when state changes to arrived
-      if (_state.hasArrived) {
-        _arrivedFlagShown = false;
+    final subscriptions = [
+      service.stateStream.listen((navigation) {
+        state = state.copyWith(
+          navigation: navigation,
+          // A fresh arrival must be announced again.
+          arrivedFlagShown: navigation.hasArrived ? false : null,
+        );
+      }),
+      service.metricsStream.listen(
+        (metrics) => state = state.copyWith(metrics: metrics),
+      ),
+      service.errorStream.listen(
+        (error) => state = state.copyWith(lastError: error),
+      ),
+    ];
+    ref.onDispose(() {
+      for (final subscription in subscriptions) {
+        subscription.cancel();
       }
-      
-      notifyListeners();
     });
 
-    _metricsSubscription = _navigationService.metricsStream.listen((newMetrics) {
-      _metrics = newMetrics;
-      notifyListeners();
-    });
-
-    _errorSubscription = _navigationService.errorStream.listen((error) {
-      _lastError = error;
-      notifyListeners();
-    });
+    return NavigationUiState.idle();
   }
 
-  /// Start navigation to a destination
   Future<bool> startNavigation({
     required UserLocation destination,
     required LatLng currentLocation,
     required String destinationUserId,
   }) async {
-    _lastError = null;
-    _arrivedFlagShown = false;
-    notifyListeners();
+    state = state.copyWith(clearError: true, arrivedFlagShown: false);
 
-    final success = await _navigationService.startNavigation(
+    return _service.startNavigation(
       destination: destination,
       currentLocation: currentLocation,
       destinationUserId: destinationUserId,
     );
-
-    return success;
   }
 
-  /// Update destination when it moves
-  Future<void> updateDestination(UserLocation newDestination) async {
-    await _navigationService.updateDestination(newDestination);
-  }
+  /// Update the destination when it moves.
+  Future<void> updateDestination(UserLocation newDestination) =>
+      _service.updateDestination(newDestination);
 
-  /// Stop navigation
   Future<void> stopNavigation() async {
-    await _navigationService.stopNavigation();
-    _arrivedFlagShown = false;
-    _metrics = null;
-    notifyListeners();
+    await _service.stopNavigation();
+    state = state.copyWith(arrivedFlagShown: false, clearMetrics: true);
   }
 
-  /// Reset arrival flag
-  void resetArrivalFlag() {
-    _arrivedFlagShown = true;
-    notifyListeners();
-  }
+  void resetArrivalFlag() => state = state.copyWith(arrivedFlagShown: true);
 
-  /// Clear last error
-  void clearLastError() {
-    _lastError = null;
-    notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    _stateSubscription?.cancel();
-    _metricsSubscription?.cancel();
-    _errorSubscription?.cancel();
-    _navigationService.dispose();
-    super.dispose();
-  }
+  void clearLastError() => state = state.copyWith(clearError: true);
 }

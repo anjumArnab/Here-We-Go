@@ -1,54 +1,51 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
-import '../data/route_service.dart';
-import '../data/route_data.dart';
-import '../data/route_info.dart';
+import '../../../core/providers/service_providers.dart';
 import '../../location/data/user_location.dart';
+import '../data/route_info.dart';
+import '../data/route_service.dart';
+import 'route_state.dart';
 
-class RouteProvider extends ChangeNotifier {
-  final RouteService _routeService;
+final routeProvider = NotifierProvider<RouteNotifier, RouteState>(
+  RouteNotifier.new,
+);
 
-  RouteProvider(this._routeService);
+class RouteNotifier extends Notifier<RouteState> {
+  RouteService get _service => ref.read(routeServiceProvider);
 
-  // State
-  bool _isLoadingRoutes = false;
-  List<RouteData> _currentRoutes = [];
-  String? _routeError;
-
-  // Getters
-  bool get isLoadingRoutes => _isLoadingRoutes;
-  List<RouteData> get currentRoutes => List.unmodifiable(_currentRoutes);
-  String get routeMode => _routeService.routeMode;
-  List<String> get selectedUsers => _routeService.selectedUsers;
-  String? get routeError => _routeError;
+  @override
+  RouteState build() {
+    // Mode and selection live in the service; mirror them into state so
+    // widgets rebuild when they change.
+    return RouteState(
+      routeMode: _service.routeMode,
+      selectedUsers: _service.selectedUsers,
+    );
+  }
 
   void setRouteMode(String mode) {
-    _routeService.setRouteMode(mode);
-    notifyListeners();
+    _service.setRouteMode(mode);
+    state = state.copyWith(routeMode: _service.routeMode);
   }
 
   void setSelectedUsers(List<String> users) {
-    _routeService.setSelectedUsers(users);
-    notifyListeners();
+    _service.setSelectedUsers(users);
+    state = state.copyWith(selectedUsers: _service.selectedUsers);
   }
 
   void addSelectedUser(String userId) {
-    _routeService.addSelectedUser(userId);
-    notifyListeners();
+    _service.addSelectedUser(userId);
+    state = state.copyWith(selectedUsers: _service.selectedUsers);
   }
 
   void removeSelectedUser(String userId) {
-    _routeService.removeSelectedUser(userId);
-    notifyListeners();
+    _service.removeSelectedUser(userId);
+    state = state.copyWith(selectedUsers: _service.selectedUsers);
   }
 
   void clearSelectedUsers() {
-    _routeService.clearSelectedUsers();
-    notifyListeners();
-  }
-
-  bool isUserSelected(String userId) {
-    return selectedUsers.isEmpty || selectedUsers.contains(userId);
+    _service.clearSelectedUsers();
+    state = state.copyWith(selectedUsers: _service.selectedUsers);
   }
 
   Future<void> generateRoutes({
@@ -56,62 +53,43 @@ class RouteProvider extends ChangeNotifier {
     required Map<String, UserLocation> userLocations,
     required String? currentUserId,
   }) async {
-    _isLoadingRoutes = true;
-    _routeError = null;
-    notifyListeners();
+    state = state.copyWith(isLoadingRoutes: true, clearError: true);
 
     try {
-      final routes = await _routeService.generateRoutes(
+      final routes = await _service.generateRoutes(
         currentLocation: currentLocation,
         userLocations: userLocations,
         currentUserId: currentUserId,
       );
 
-      _currentRoutes = routes;
-      _isLoadingRoutes = false;
-      notifyListeners();
+      state = state.copyWith(currentRoutes: routes, isLoadingRoutes: false);
     } catch (e) {
-      _routeError = e.toString();
-      _isLoadingRoutes = false;
-      _currentRoutes = [];
-      notifyListeners();
+      state = state.copyWith(
+        routeError: e.toString(),
+        isLoadingRoutes: false,
+        currentRoutes: const [],
+      );
     }
   }
 
-  void clearRoutes() {
-    _currentRoutes = [];
-    notifyListeners();
-  }
+  void clearRoutes() => state = state.copyWith(currentRoutes: const []);
 
   RouteInfo getRouteInfo({
     required String userId,
     required UserLocation userLocation,
     required LatLng currentLocation,
   }) {
-    return _routeService.getRouteInfo(
+    return _service.getRouteInfo(
       userId: userId,
       userLocation: userLocation,
       currentLocation: currentLocation,
     );
   }
 
-  double calculateDistance(LatLng from, LatLng to) {
-    return _routeService.calculateDistance(from, to);
-  }
+  double calculateDistance(LatLng from, LatLng to) =>
+      _service.calculateDistance(from, to);
 
-  void clearCache() {
-    _routeService.clearCache();
-    notifyListeners();
-  }
+  void clearCache() => _service.clearCache();
 
-  void clearRouteError() {
-    _routeError = null;
-    notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    _routeService.dispose();
-    super.dispose();
-  }
+  void clearRouteError() => state = state.copyWith(clearError: true);
 }

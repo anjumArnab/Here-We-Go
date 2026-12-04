@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../map/data/map_marker_data.dart';
 import '../../chat/providers/chat_provider.dart';
 import '../../connection/providers/connection_provider.dart';
@@ -23,14 +23,14 @@ import '../widgets/routes_loading_indicator.dart';
 import '../widgets/user_info_dialog.dart';
 import '../widgets/interactive_pane.dart';
 
-class Homepage extends StatefulWidget {
+class Homepage extends ConsumerStatefulWidget {
   const Homepage({super.key});
 
   @override
-  State<Homepage> createState() => _HomepageState();
+  ConsumerState<Homepage> createState() => _HomepageState();
 }
 
-class _HomepageState extends State<Homepage> {
+class _HomepageState extends ConsumerState<Homepage> {
   final MapWebViewController _mapController = MapWebViewController();
   List<MapMarkerData> _markers = [];
   List<Polyline> _polylines = [];
@@ -55,100 +55,88 @@ class _HomepageState extends State<Homepage> {
   @override
   void initState() {
     super.initState();
-    _initializeApp();
-    _setupNavigationListener();
+    _setupListeners();
+    unawaited(_initializeApp());
   }
 
   Future<void> _initializeApp() async {
-    final connectionProvider = context.read<ConnectionProvider>();
-
     // Get current location
     await _getCurrentLocation();
+    if (!mounted) return;
 
     // Check if already connected
-    if (connectionProvider.isConnected) {
-      unawaited(context.read<LocationProvider>().requestAllLocations());
+    if (ref.read(connectionProvider).isConnected) {
+      unawaited(ref.read(locationProvider.notifier).requestAllLocations());
     }
   }
 
-  // Setup navigation state listener
-  void _setupNavigationListener() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final navigationProvider = context.read<NavigationProvider>();
-      final locationProvider = context.read<LocationProvider>();
+  // Listen for navigation changes and for the destination user moving.
+  // `listenManual` subscriptions are closed automatically on dispose.
+  void _setupListeners() {
+    ref.listenManual(navigationProvider, (_, navigation) {
+      if (!mounted) return;
 
-      navigationProvider.addListener(() {
-        if (!mounted) return;
-
-        // Update routes when navigation state changes
-        if (navigationProvider.isNavigating || navigationProvider.isRerouting) {
-          _updateNavigationRoute();
-        } else if (navigationProvider.isIdle) {
-          // Navigation stopped, restore regular routes if enabled
-          if (_showRoutes) {
-            _updateRoutes();
-          } else {
-            setState(() {
-              _polylines.clear();
-            });
-          }
+      // Update routes when navigation state changes
+      if (navigation.isNavigating || navigation.isRerouting) {
+        unawaited(_updateNavigationRoute());
+      } else if (navigation.isIdle) {
+        // Navigation stopped, restore regular routes if enabled
+        if (_showRoutes) {
+          unawaited(_updateRoutes());
+        } else {
+          setState(() {
+            _polylines.clear();
+          });
         }
+      }
 
-        // Show arrival notification
-        if (navigationProvider.hasArrived) {
-          AppSnackBar.showSuccess(context, 'You have arrived at destination!');
-          navigationProvider.resetArrivalFlag();
-        }
+      // Show arrival notification
+      if (navigation.hasArrived) {
+        AppSnackBar.showSuccess(context, 'You have arrived at destination!');
+        ref.read(navigationProvider.notifier).resetArrivalFlag();
+      }
 
-        // Show rerouting notification
-        if (navigationProvider.isRerouting) {
-          AppSnackBar.showInfo(context, 'Recalculating route...');
-        }
-      });
+      // Show rerouting notification
+      if (navigation.isRerouting) {
+        AppSnackBar.showInfo(context, 'Recalculating route...');
+      }
+    });
 
-      // Listen to location updates for destination user
-      locationProvider.addListener(() {
-        if (!mounted) return;
+    // Listen to location updates for destination user
+    ref.listenManual(locationProvider, (_, _) {
+      if (!mounted) return;
 
-        final navigationProvider = context.read<NavigationProvider>();
-        if (!navigationProvider.isActive) return;
+      final navigation = ref.read(navigationProvider);
+      if (!navigation.isActive) return;
 
-        // Check if destination user location updated
-        final destinationUserId = navigationProvider.destinationUserId;
-        if (destinationUserId != null) {
-          final updatedLocation = locationProvider.getUserLocation(
-            destinationUserId,
-          );
-          if (updatedLocation != null) {
-            final currentDestination = navigationProvider.destination;
+      // Check if destination user location updated
+      final destinationUserId = navigation.destinationUserId;
+      if (destinationUserId == null) return;
 
-            // Check if destination moved more than 20 meters
-            if (currentDestination != null) {
-              final oldLat = currentDestination.latitude;
-              final oldLng = currentDestination.longitude;
-              final newLat = updatedLocation.latitude;
-              final newLng = updatedLocation.longitude;
+      final updatedLocation = ref
+          .read(locationProvider.notifier)
+          .getUserLocation(destinationUserId);
+      final currentDestination = navigation.destination;
+      if (updatedLocation == null || currentDestination == null) return;
 
-              final latDiff = (newLat - oldLat).abs();
-              final lngDiff = (newLng - oldLng).abs();
-              final moved =
-                  (latDiff > 0.0002 || lngDiff > 0.0002); // around 20 meters
+      // Check if destination moved more than 20 meters
+      final latDiff = (updatedLocation.latitude - currentDestination.latitude)
+          .abs();
+      final lngDiff = (updatedLocation.longitude - currentDestination.longitude)
+          .abs();
+      final moved = (latDiff > 0.0002 || lngDiff > 0.0002); // around 20 meters
 
-              if (moved) {
-                navigationProvider.updateDestination(updatedLocation);
-              }
-            }
-          }
-        }
-      });
+      if (moved) {
+        unawaited(
+          ref.read(navigationProvider.notifier).updateDestination(
+            updatedLocation,
+          ),
+        );
+      }
     });
   }
 
   Future<void> _handleConnect() async {
-    final connectionProvider = context.read<ConnectionProvider>();
-    final locationProvider = context.read<LocationProvider>();
-    final chatProvider = context.read<ChatProvider>();
-
     if (_serverUrlController.text.isEmpty ||
         _roomIdController.text.isEmpty ||
         _userIdController.text.isEmpty) {
@@ -156,55 +144,59 @@ class _HomepageState extends State<Homepage> {
       return;
     }
 
-    final success = await connectionProvider.connectToServer(
-      serverUrl: _serverUrlController.text.trim(),
-      roomId: _roomIdController.text.trim(),
-      userId: _userIdController.text.trim(),
-    );
+    final roomId = _roomIdController.text.trim();
+    final userId = _userIdController.text.trim();
+
+    final success = await ref
+        .read(connectionProvider.notifier)
+        .connectToServer(
+          serverUrl: _serverUrlController.text.trim(),
+          roomId: roomId,
+          userId: userId,
+        );
 
     if (mounted && success) {
-      final roomId = _roomIdController.text.trim();
-      final userId = _userIdController.text.trim();
-
-      locationProvider.initialize(roomId: roomId, userId: userId);
-      chatProvider.initialize(roomId: roomId, userId: userId);
+      ref
+          .read(locationProvider.notifier)
+          .initialize(roomId: roomId, userId: userId);
+      ref.read(chatProvider.notifier).initialize(roomId: roomId, userId: userId);
       AppSnackBar.showSuccess(context, 'Connected successfully!');
     }
   }
 
   Future<void> _handleDisconnect() async {
-    final connectionProvider = context.read<ConnectionProvider>();
-    final locationProvider = context.read<LocationProvider>();
-    final chatProvider = context.read<ChatProvider>();
-    final navigationProvider = context.read<NavigationProvider>();
+    final navigation = ref.read(navigationProvider.notifier);
+    final connection = ref.read(connectionProvider.notifier);
+    final locations = ref.read(locationProvider.notifier);
+    final chat = ref.read(chatProvider.notifier);
 
     // Stop navigation if active
-    if (navigationProvider.isActive) {
-      await navigationProvider.stopNavigation();
+    if (ref.read(navigationProvider).isActive) {
+      await navigation.stopNavigation();
     }
 
-    await connectionProvider.disconnect();
-    locationProvider.reset();
-    chatProvider.reset();
+    await connection.disconnect();
+    locations.reset();
+    chat.reset();
 
+    if (!mounted) return;
     setState(() {
       _hasInitializedMap = false;
     });
   }
 
   Future<void> _getCurrentLocation() async {
-    final userLocationProvider = context.read<UserLocationProvider>();
-    final result = await userLocationProvider.getCurrentLocation();
+    final result =
+        await ref.read(userLocationProvider.notifier).getCurrentLocation();
 
     if (mounted) {
       if (!result.isSuccess && result.error != null) {
         AppSnackBar.showError(context, result.error!);
       }
 
-      if (userLocationProvider.currentLocation != null) {
-        unawaited(
-          _mapController.move(userLocationProvider.currentLocation!, 15.0),
-        );
+      final currentLocation = ref.read(userLocationProvider).currentLocation;
+      if (currentLocation != null) {
+        unawaited(_mapController.move(currentLocation, 15.0));
       }
 
       _updateUserMarkers();
@@ -212,29 +204,31 @@ class _HomepageState extends State<Homepage> {
   }
 
   void _updateUserMarkers() {
-    final userLocationProvider = context.read<UserLocationProvider>();
-    final locationProvider = context.read<LocationProvider>();
-    final connectionProvider = context.read<ConnectionProvider>();
+    final userLocation = ref.read(userLocationProvider);
+    final userLocations = ref.read(locationProvider).userLocations;
+    final currentUserId = ref.read(connectionProvider).userId;
 
     try {
-      final markers = userLocationProvider.generateUserMarkerData(
-        userLocations: locationProvider.userLocations,
-        currentUserId: connectionProvider.currentUserId,
-      );
+      final markers = ref
+          .read(userLocationProvider.notifier)
+          .generateUserMarkerData(
+            userLocations: userLocations,
+            currentUserId: currentUserId,
+          );
 
       // Create index map for marker clicks
       Map<int, MapEntry<String, UserLocation>> indexMap = {};
       int markerIndex = 0;
 
       // First marker is current user if location permission is granted
-      if (userLocationProvider.locationPermissionGranted) {
+      if (userLocation.locationPermissionGranted) {
         markerIndex++;
       }
 
       // Add mappings for other user markers
-      locationProvider.userLocations.forEach((userId, userLocation) {
-        if (userId != connectionProvider.currentUserId) {
-          indexMap[markerIndex] = MapEntry(userId, userLocation);
+      userLocations.forEach((userId, location) {
+        if (userId != currentUserId) {
+          indexMap[markerIndex] = MapEntry(userId, location);
           markerIndex++;
         }
       });
@@ -245,7 +239,7 @@ class _HomepageState extends State<Homepage> {
       });
 
       // Only zoom on initial load
-      if (!_hasInitializedMap && locationProvider.userLocations.length > 1) {
+      if (!_hasInitializedMap && userLocations.length > 1) {
         _hasInitializedMap = true;
         Future.delayed(const Duration(milliseconds: 300), () {
           if (mounted) {
@@ -260,16 +254,16 @@ class _HomepageState extends State<Homepage> {
 
   // Update navigation route
   Future<void> _updateNavigationRoute() async {
-    final navigationProvider = context.read<NavigationProvider>();
+    final navigation = ref.read(navigationProvider);
 
-    if (!navigationProvider.isActive) {
+    if (!navigation.isActive) {
       setState(() {
         _polylines.clear();
       });
       return;
     }
 
-    final navRoute = navigationProvider.currentRoute;
+    final navRoute = navigation.currentRoute;
     if (navRoute == null || navRoute.isEmpty) return;
 
     setState(() {
@@ -284,36 +278,32 @@ class _HomepageState extends State<Homepage> {
   }
 
   Future<void> _updateRoutes() async {
-    final userLocationProvider = context.read<UserLocationProvider>();
-    final locationProvider = context.read<LocationProvider>();
-    final routeProvider = context.read<RouteProvider>();
-    final connectionProvider = context.read<ConnectionProvider>();
-    final navigationProvider = context.read<NavigationProvider>();
-
     // If navigating, do not show regular routes
-    if (navigationProvider.isActive) {
+    if (ref.read(navigationProvider).isActive) {
       return;
     }
 
-    if (!_showRoutes ||
-        userLocationProvider.currentLocation == null ||
-        locationProvider.userLocations.isEmpty) {
+    final currentLocation = ref.read(userLocationProvider).currentLocation;
+    final userLocations = ref.read(locationProvider).userLocations;
+    final routes = ref.read(routeProvider.notifier);
+
+    if (!_showRoutes || currentLocation == null || userLocations.isEmpty) {
       setState(() {
         _polylines.clear();
       });
-      routeProvider.clearRoutes();
+      routes.clearRoutes();
       return;
     }
 
-    await routeProvider.generateRoutes(
-      currentLocation: userLocationProvider.currentLocation!,
-      userLocations: locationProvider.userLocations,
-      currentUserId: connectionProvider.currentUserId,
+    await routes.generateRoutes(
+      currentLocation: currentLocation,
+      userLocations: userLocations,
+      currentUserId: ref.read(connectionProvider).userId,
     );
 
     if (mounted) {
       final polylines =
-          routeProvider.currentRoutes.map((route) {
+          ref.read(routeProvider).currentRoutes.map((route) {
             return Polyline(
               points: route.points,
               color: route.color,
@@ -328,20 +318,21 @@ class _HomepageState extends State<Homepage> {
   }
 
   void _showUserInfo(String userId, UserLocation userLocation) {
-    final userLocationProvider = context.read<UserLocationProvider>();
-    final routeProvider = context.read<RouteProvider>();
-    final navigationProvider = context.read<NavigationProvider>();
+    final currentLocation = ref.read(userLocationProvider).currentLocation;
 
-    if (userLocationProvider.currentLocation == null) {
+    if (currentLocation == null) {
       _showUserBasicInfo(userId, userLocation);
       return;
     }
 
-    final routeInfo = routeProvider.getRouteInfo(
-      userId: userId,
-      userLocation: userLocation,
-      currentLocation: userLocationProvider.currentLocation!,
-    );
+    final routeInfo = ref
+        .read(routeProvider.notifier)
+        .getRouteInfo(
+          userId: userId,
+          userLocation: userLocation,
+          currentLocation: currentLocation,
+        );
+    final isNavigationActive = ref.read(navigationProvider).isActive;
 
     showDialog(
       context: context,
@@ -365,7 +356,7 @@ class _HomepageState extends State<Homepage> {
               ],
             ],
             onNavigate:
-                navigationProvider.isActive
+                isNavigationActive
                     ? null
                     : () => _startNavigation(userId, userLocation),
           ),
@@ -374,16 +365,16 @@ class _HomepageState extends State<Homepage> {
 
   // Start navigation to selected user
   Future<void> _startNavigation(String userId, UserLocation destination) async {
-    final userLocationProvider = context.read<UserLocationProvider>();
-    final navigationProvider = context.read<NavigationProvider>();
+    final userLocation = ref.read(userLocationProvider);
+    final currentLocation = userLocation.currentLocation;
 
-    if (userLocationProvider.currentLocation == null) {
+    if (currentLocation == null) {
       AppSnackBar.showError(context, 'Current location not available');
       return;
     }
 
     // Check location permission
-    if (!userLocationProvider.locationPermissionGranted) {
+    if (!userLocation.locationPermissionGranted) {
       AppSnackBar.showError(
         context,
         'Location permission required for navigation',
@@ -391,15 +382,17 @@ class _HomepageState extends State<Homepage> {
       return;
     }
 
-    final success = await navigationProvider.startNavigation(
-      destination: destination,
-      currentLocation: userLocationProvider.currentLocation!,
-      destinationUserId: userId,
-    );
+    final success = await ref
+        .read(navigationProvider.notifier)
+        .startNavigation(
+          destination: destination,
+          currentLocation: currentLocation,
+          destinationUserId: userId,
+        );
 
     if (mounted) {
       if (success) {
-        userLocationProvider.startContinuousTracking(
+        ref.read(userLocationProvider.notifier).startContinuousTracking(
           onLocationUpdate: (location) {
             // Update markers on each location update
             _updateUserMarkers();
@@ -427,23 +420,24 @@ class _HomepageState extends State<Homepage> {
 
   // Stop navigation
   Future<void> _stopNavigation() async {
-    final navigationProvider = context.read<NavigationProvider>();
-    final userLocationProvider = context.read<UserLocationProvider>();
+    final navigation = ref.read(navigationProvider.notifier);
+    final userLocation = ref.read(userLocationProvider.notifier);
 
-    await navigationProvider.stopNavigation();
-    userLocationProvider.stopContinuousTracking();
+    await navigation.stopNavigation();
+    userLocation.stopContinuousTracking();
 
+    if (!mounted) return;
     setState(() {
       _polylines.clear();
     });
 
-    if (mounted) {
-      AppSnackBar.showInfo(context, 'Navigation stopped');
-    }
+    AppSnackBar.showInfo(context, 'Navigation stopped');
   }
 
   void _showUserBasicInfo(String userId, UserLocation userLocation) {
-    final userLocationProvider = context.read<UserLocationProvider>();
+    final lastUpdated = ref
+        .read(userLocationProvider.notifier)
+        .formatTimestamp(userLocation.timestamp);
 
     showDialog(
       context: context,
@@ -456,22 +450,15 @@ class _HomepageState extends State<Homepage> {
                 value:
                     '${userLocation.latitude.toStringAsFixed(6)}, ${userLocation.longitude.toStringAsFixed(6)}',
               ),
-              InfoRow(
-                label: 'Last Updated',
-                value: userLocationProvider.formatTimestamp(
-                  userLocation.timestamp,
-                ),
-              ),
+              InfoRow(label: 'Last Updated', value: lastUpdated),
             ],
           ),
     );
   }
 
   void _toggleRoutes() {
-    final navigationProvider = context.read<NavigationProvider>();
-
     // Stop route toggle during navigation
-    if (navigationProvider.isActive) {
+    if (ref.read(navigationProvider).isActive) {
       AppSnackBar.showWarning(context, 'Routes disabled during navigation');
       return;
     }
@@ -479,12 +466,12 @@ class _HomepageState extends State<Homepage> {
     setState(() => _showRoutes = !_showRoutes);
 
     if (_showRoutes) {
-      _updateRoutes();
+      unawaited(_updateRoutes());
     } else {
       setState(() {
         _polylines.clear();
       });
-      context.read<RouteProvider>().clearRoutes();
+      ref.read(routeProvider.notifier).clearRoutes();
     }
   }
 
@@ -493,13 +480,11 @@ class _HomepageState extends State<Homepage> {
   }
 
   void _refreshData() async {
-    final connectionProvider = context.read<ConnectionProvider>();
-    final locationProvider = context.read<LocationProvider>();
-
     await _getCurrentLocation();
+    if (!mounted) return;
 
-    if (connectionProvider.isConnected) {
-      unawaited(locationProvider.requestAllLocations());
+    if (ref.read(connectionProvider).isConnected) {
+      unawaited(ref.read(locationProvider.notifier).requestAllLocations());
     }
   }
 
@@ -511,30 +496,31 @@ class _HomepageState extends State<Homepage> {
       final userLocation = markerData.value;
       _showUserInfo(userId, userLocation);
     } else {
-      final userLocationProvider = context.read<UserLocationProvider>();
       // Check if it's the current user marker (index 0)
-      if (markerIndex == 0 && userLocationProvider.locationPermissionGranted) {
+      if (markerIndex == 0 &&
+          ref.read(userLocationProvider).locationPermissionGranted) {
         AppSnackBar.showInfo(context, 'Your Current Location');
       }
     }
   }
 
   Future<void> _handleSendLocation() async {
-    final userLocationProvider = context.read<UserLocationProvider>();
-    final locationProvider = context.read<LocationProvider>();
+    final currentLocation = ref.read(userLocationProvider).currentLocation;
 
-    if (userLocationProvider.currentLocation != null) {
-      final success = await locationProvider.shareLocation(
-        latitude: userLocationProvider.currentLocation!.latitude,
-        longitude: userLocationProvider.currentLocation!.longitude,
-      );
+    if (currentLocation != null) {
+      final success = await ref
+          .read(locationProvider.notifier)
+          .shareLocation(
+            latitude: currentLocation.latitude,
+            longitude: currentLocation.longitude,
+          );
 
       if (mounted && success) {
-        final sharedCount = locationProvider.userLocations.length;
+        final sharedCount = ref.read(locationProvider).userLocations.length;
         AppSnackBar.showLocationSent(
           context,
-          userLocationProvider.currentLocation!.latitude,
-          userLocationProvider.currentLocation!.longitude,
+          currentLocation.latitude,
+          currentLocation.longitude,
           sharedCount,
         );
       }
@@ -542,10 +528,9 @@ class _HomepageState extends State<Homepage> {
   }
 
   void _handleRouteModeChanged(String mode) {
-    final routeProvider = context.read<RouteProvider>();
-    routeProvider.setRouteMode(mode);
+    ref.read(routeProvider.notifier).setRouteMode(mode);
     if (_showRoutes) {
-      _updateRoutes();
+      unawaited(_updateRoutes());
     }
   }
 
@@ -584,40 +569,37 @@ class _HomepageState extends State<Homepage> {
           RouteToggleButton(showRoutes: _showRoutes, onToggle: _toggleRoutes),
         ],
       ),
-      body: Consumer3<
-        UserLocationProvider,
-        LocationProvider,
-        ConnectionProvider
-      >(
-        builder: (
-          context,
-          userLocationProvider,
-          locationProvider,
-          connectionProvider,
-          _,
-        ) {
+      body: Consumer(
+        builder: (context, ref, _) {
+          final userLocation = ref.watch(userLocationProvider);
+          final locations = ref.watch(locationProvider);
+          final connection = ref.watch(connectionProvider);
+
           // Show errors if any
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (connectionProvider.lastError != null) {
-              AppSnackBar.showError(context, connectionProvider.lastError!);
-              connectionProvider.clearLastError();
+            if (!mounted) return;
+
+            if (connection.lastError != null) {
+              AppSnackBar.showError(context, connection.lastError!);
+              ref.read(connectionProvider.notifier).clearLastError();
             }
 
-            if (locationProvider.lastError != null) {
-              AppSnackBar.showError(context, locationProvider.lastError!);
-              locationProvider.clearLastError();
+            if (locations.lastError != null) {
+              AppSnackBar.showError(context, locations.lastError!);
+              ref.read(locationProvider.notifier).clearLastError();
             }
           });
 
           // Update markers when data changes
-          if (!userLocationProvider.isLoadingLocation) {
+          if (!userLocation.isLoadingLocation) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
               _updateUserMarkers();
             });
           }
 
-          if (userLocationProvider.isLoadingLocation ||
-              userLocationProvider.currentLocation == null) {
+          if (userLocation.isLoadingLocation ||
+              userLocation.currentLocation == null) {
             return const MapLoadingView();
           }
 
@@ -626,7 +608,7 @@ class _HomepageState extends State<Homepage> {
               children: [
                 MapWebView(
                   controller: _mapController,
-                  initialCenter: userLocationProvider.currentLocation!,
+                  initialCenter: userLocation.currentLocation!,
                   initialZoom: 15.0,
                   minZoom: 3.0,
                   maxZoom: 18.0,
@@ -638,25 +620,27 @@ class _HomepageState extends State<Homepage> {
                 ),
 
                 // Navigation metrics panel
-                Consumer<NavigationProvider>(
-                  builder: (context, navigationProvider, _) {
-                    if (!navigationProvider.isActive)
+                Consumer(
+                  builder: (context, ref, _) {
+                    final navigation = ref.watch(navigationProvider);
+                    if (!navigation.isActive) {
                       return const SizedBox.shrink();
+                    }
 
                     return Positioned(
                       top: AppTheme.position,
                       left: AppTheme.position,
                       right: AppTheme.position,
                       child: NavigationMetricsPanel(
-                        metrics: navigationProvider.metrics,
-                        isRerouting: navigationProvider.isRerouting,
-                        destinationUserId: navigationProvider.destinationUserId,
+                        metrics: navigation.metrics,
+                        isRerouting: navigation.isRerouting,
+                        destinationUserId: navigation.destinationUserId,
                         onRouteModeChanged: _handleRouteModeChanged,
                         onStop: _stopNavigation,
                         onRecenter: () {
-                          if (userLocationProvider.currentLocation != null) {
+                          if (userLocation.currentLocation != null) {
                             _mapController.move(
-                              userLocationProvider.currentLocation!,
+                              userLocation.currentLocation!,
                               16.0,
                             );
                           }
@@ -668,7 +652,7 @@ class _HomepageState extends State<Homepage> {
                 Align(
                   alignment: Alignment.bottomCenter,
                   child: InteractivePane(
-                    currentLocation: userLocationProvider.currentLocation,
+                    currentLocation: userLocation.currentLocation,
                     onSendLocation: _handleSendLocation,
                     serverUrlController: _serverUrlController,
                     roomIdController: _roomIdController,

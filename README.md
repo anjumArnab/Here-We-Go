@@ -9,16 +9,16 @@ Here We Go is a real-time location tracking and navigation application built wit
 - **Navigation with Automatic Rerouting:** Implements continuous GPS tracking (5m distance filter, high accuracy mode) with state machine transitions (idle, navigating, rerouting, arrived). Monitors route deviation with 50m threshold and triggers OSRM API recalculation with 15s debounce. Calculates live metrics (distance, ETA, speed) from Position streams and handles dynamic destination updates when target user moves.
 - **OSRM-Based Route Calculation with Caching:** Integrates Open Source Routing Machine API for multi-modal routing (driving/walking/cycling). Implements composite key caching (origin-destination-mode) to minimize API calls. Parses GeoJSON geometry responses and converts to LatLng polyline coordinates. Includes 10s timeout with direct-line fallback on API failure.
 - **Group Chat with Server-Side Persistence:** Message storage with unique IDs (timestamp with random string) maintained per room on backend. `ChatService` manages ordered message lists with stream based updates. Integrates Flutter Local Notifications with platform-specific channels (Android/iOS) and app lifecycle monitoring for background message alerts.
-- **Provider-Based State Management:** Seperate providers (Connection, Location, Chat, Navigation, Route, UserLocation) with singleton service pattern. Uses `StreamController.broadcast()` for reactive UI binding across multiple listeners. Maintains clean separation between business logic and presentation with unidirectional data flow.
+- **Riverpod State Management:** Separate `Notifier`s (Connection, Location, Chat, Navigation, Route, UserLocation) holding immutable state, built on shared service providers. Services expose `StreamController.broadcast()` streams that the notifiers subscribe to, and widgets rebuild only for the state they `watch` or `select`. Maintains clean separation between business logic and presentation with unidirectional data flow.
 - **Backend Session & Memory Management:** Node.js/Express server with Socket.IO handling room-based architecture. Nested Map structures for rooms, users and location data. Event driven architecture `('join-room', 'share-location', 'send-message', 'user-left')` with automatic room deletion on empty state. Exposes REST endpoints for room inspection and server health checks.
 
 ## Technical Stack
 
-- **Frontend:** Flutter, Provider, Geolocator, WebView, Flutter Local Notifications
+- **Frontend:** Flutter, Riverpod, Geolocator, WebView, Flutter Local Notifications
 - **Backend:** Node.js, Express, Socket.IO, CORS
 - **Mapping:** OpenStreetMap tiles, Leaflet.js, OSRM API
 - **Communication:** WebSocket (Socket.IO), JavaScript Channel (WebView Bridge)
-- **State:** Singleton services, Stream based reactivity, In memory caching
+- **State:** Riverpod notifiers, Stream based reactivity, In memory caching
 
 ## Project Structure
 
@@ -29,13 +29,13 @@ lib/
 ├── main.dart
 ├── core/
 │   ├── constants/   # api_constants, app_constants, socket_events
-│   ├── di/          # get_it service locator (service_locator.dart)
+│   ├── providers/   # Riverpod providers for services (service_providers.dart)
 │   ├── network/     # ApiClient (HTTP), SocketClient (Socket.IO), ApiException
 │   ├── services/    # notification_service
 │   └── theme/       # app_theme
 ├── shared/widgets/  # reusable widgets (buttons, text field, snack bar)
 └── features/
-    ├── chat/        # data/ providers/ views/
+    ├── chat/        # data/ providers/ (notifier + state) views/
     ├── connection/  # data/ providers/
     ├── location/    # data/ providers/
     ├── map/         # data/ views/   (Leaflet page lives in assets/map/)
@@ -48,7 +48,8 @@ test/                # unit tests mirroring lib/
 
 - **HTTP:** all requests go through `ApiClient`, which applies the base URL, timeout and JSON decoding and throws a typed `ApiException`.
 - **Sockets:** one `SocketClient` owns the Socket.IO connection. Event names are constants in `SocketEvents`.
-- **Dependency injection:** services are registered in `core/di/service_locator.dart` with `get_it` and passed to providers through constructors. There are no hand-written singletons.
+- **State management:** each feature's `providers/` folder holds a `Notifier` and its immutable state class (for example `connectionProvider` and `ConnectionSessionState`). Widgets use `ref.watch(provider.select(...))` to rebuild on specific fields and `ref.read(provider.notifier)` to call actions.
+- **Dependency injection:** services are plain `Provider`s in `core/providers/service_providers.dart`, so they are created lazily, disposed with the `ProviderScope`, and can be replaced in tests with `overrideWithValue`. `NavigationService` deliberately gets its own `RouteService` rather than sharing `routeServiceProvider`.
 - **Tests:** run `flutter test`.
 
 ## Preview

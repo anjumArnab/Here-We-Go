@@ -1,19 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/chat_provider.dart';
 import '../../connection/providers/connection_provider.dart';
 import '../data/chat_message.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/app_snack_bar.dart';
 
-class ChatPage extends StatefulWidget {
+class ChatPage extends ConsumerStatefulWidget {
   const ChatPage({super.key});
 
   @override
-  State<ChatPage> createState() => _ChatPageState();
+  ConsumerState<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
+class _ChatPageState extends ConsumerState<ChatPage> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final FocusNode _focusNode = FocusNode();
@@ -40,8 +40,7 @@ class _ChatPageState extends State<ChatPage> {
     final message = _messageController.text.trim();
     if (message.isEmpty) return;
 
-    final chatProvider = context.read<ChatProvider>();
-    final success = await chatProvider.sendMessage(message);
+    final success = await ref.read(chatProvider.notifier).sendMessage(message);
 
     if (success) {
       _messageController.clear();
@@ -77,10 +76,11 @@ class _ChatPageState extends State<ChatPage> {
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
       appBar: AppBar(
-        title: Consumer<ConnectionProvider>(
-          builder: (context, connectionProvider, _) {
-            final roomId = connectionProvider.currentRoomId ?? 'Chat';
-            final userCount = connectionProvider.roomUsers.length;
+        title: Consumer(
+          builder: (context, ref, _) {
+            final connection = ref.watch(connectionProvider);
+            final roomId = connection.roomId ?? 'Chat';
+            final userCount = connection.roomUsers.length;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -108,13 +108,15 @@ class _ChatPageState extends State<ChatPage> {
         elevation: 1,
         iconTheme: const IconThemeData(color: AppTheme.textDark),
       ),
-      body: Consumer<ChatProvider>(
-        builder: (context, chatProvider, _) {
+      body: Consumer(
+        builder: (context, ref, _) {
+          final chat = ref.watch(chatProvider);
+
           // Show error if any
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (chatProvider.lastError != null) {
-              AppSnackBar.showError(context, chatProvider.lastError!);
-              chatProvider.clearLastError();
+            if (chat.lastError != null) {
+              AppSnackBar.showError(context, chat.lastError!);
+              ref.read(chatProvider.notifier).clearLastError();
             }
           });
 
@@ -127,9 +129,9 @@ class _ChatPageState extends State<ChatPage> {
             children: [
               // Messages list
               Expanded(
-                child: chatProvider.messages.isEmpty
+                child: chat.messages.isEmpty
                     ? _buildEmptyState()
-                    : _buildMessagesList(chatProvider.messages, chatProvider.currentUserId),
+                    : _buildMessagesList(chat.messages, chat.currentUserId),
               ),
 
               // Message input

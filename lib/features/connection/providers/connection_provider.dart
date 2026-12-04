@@ -1,66 +1,56 @@
-import 'dart:async';
-import 'package:flutter/foundation.dart';
-import '../data/connection_status.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/providers/service_providers.dart';
 import '../data/connection_service.dart';
+import 'connection_state.dart';
 
-class ConnectionProvider extends ChangeNotifier {
-  final ConnectionService _connectionService;
+final connectionProvider =
+    NotifierProvider<ConnectionNotifier, ConnectionSessionState>(
+      ConnectionNotifier.new,
+    );
 
-  // Stream subscriptions
-  StreamSubscription<ConnectionStatus>? _connectionSubscription;
-  StreamSubscription<List<String>>? _roomUsersSubscription;
-  StreamSubscription<String>? _errorSubscription;
+class ConnectionNotifier extends Notifier<ConnectionSessionState> {
+  ConnectionService get _service => ref.read(connectionServiceProvider);
 
-  // State
-  bool _isConnected = false;
-  bool _isConnecting = false;
-  String? _currentUserId;
-  String? _currentRoomId;
-  List<String> _roomUsers = [];
-  String? _lastError;
-  String? _lastConnectionMessage;
+  @override
+  ConnectionSessionState build() {
+    final service = _service;
 
-  // Getters
-  bool get isConnected => _isConnected;
-  bool get isConnecting => _isConnecting;
-  String? get currentUserId => _currentUserId;
-  String? get currentRoomId => _currentRoomId;
-  List<String> get roomUsers => List.unmodifiable(_roomUsers);
-  String? get lastError => _lastError;
-  String? get serverUrl => _connectionService.serverUrl;
-  String? get connectionStatusMessage => _lastConnectionMessage;
-
-  ConnectionProvider(this._connectionService) {
-    _setupListeners();
-    _checkInitialState();
-  }
-
-  void _setupListeners() {
-    _connectionSubscription = _connectionService.connectionStream.listen((status) {
-      _isConnected = status.isConnected;
-      _currentUserId = status.userId;
-      _currentRoomId = status.roomId;
-      _roomUsers = status.roomUsers;
-      _lastConnectionMessage = status.message;
-      notifyListeners();
+    final subscriptions = [
+      service.connectionStream.listen((status) {
+        // The server status is authoritative, so absent ids and messages are
+        // cleared rather than kept.
+        state = ConnectionSessionState(
+          isConnected: status.isConnected,
+          isConnecting: state.isConnecting,
+          userId: status.userId,
+          roomId: status.roomId,
+          serverUrl: service.serverUrl,
+          roomUsers: status.roomUsers,
+          lastError: state.lastError,
+          statusMessage: status.message,
+        );
+      }),
+      service.roomUsersStream.listen(
+        (users) => state = state.copyWith(roomUsers: users),
+      ),
+      service.errorStream.listen(
+        (error) => state = state.copyWith(lastError: error),
+      ),
+    ];
+    ref.onDispose(() {
+      for (final subscription in subscriptions) {
+        subscription.cancel();
+      }
     });
 
-    _roomUsersSubscription = _connectionService.roomUsersStream.listen((users) {
-      _roomUsers = users;
-      notifyListeners();
-    });
-
-    _errorSubscription = _connectionService.errorStream.listen((error) {
-      _lastError = error;
-      notifyListeners();
-    });
-  }
-
-  void _checkInitialState() {
-    _isConnected = _connectionService.isConnected;
-    _currentUserId = _connectionService.currentUserId;
-    _currentRoomId = _connectionService.currentRoomId;
-    _roomUsers = _connectionService.roomUsers;
+    // The service may already be connected when this is first read.
+    return ConnectionSessionState(
+      isConnected: service.isConnected,
+      userId: service.currentUserId,
+      roomId: service.currentRoomId,
+      serverUrl: service.serverUrl,
+      roomUsers: service.roomUsers,
+    );
   }
 
   Future<bool> connectToServer({
@@ -68,43 +58,25 @@ class ConnectionProvider extends ChangeNotifier {
     required String roomId,
     required String userId,
   }) async {
-    _isConnecting = true;
-    _lastError = null;
-    notifyListeners();
+    state = state.copyWith(isConnecting: true, clearError: true);
 
-    final success = await _connectionService.connectToServer(
+    final success = await _service.connectToServer(
       serverUrl: serverUrl,
       roomId: roomId,
       userId: userId,
     );
 
-    _isConnecting = false;
-    notifyListeners();
-
+    state = state.copyWith(isConnecting: false, serverUrl: _service.serverUrl);
     return success;
   }
 
-  Future<void> leaveRoom() async {
-    await _connectionService.leaveRoom();
-    notifyListeners();
-  }
+  Future<void> leaveRoom() => _service.leaveRoom();
 
   Future<void> disconnect() async {
-    await _connectionService.disconnect();
-    notifyListeners();
+    await _service.disconnect();
+    // The service forgets the URL after it has emitted its final status.
+    state = state.copyWith(clearServerUrl: true);
   }
 
-  void clearLastError() {
-    _lastError = null;
-    notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    _connectionSubscription?.cancel();
-    _roomUsersSubscription?.cancel();
-    _errorSubscription?.cancel();
-    _connectionService.dispose();
-    super.dispose();
-  }
+  void clearLastError() => state = state.copyWith(clearError: true);
 }

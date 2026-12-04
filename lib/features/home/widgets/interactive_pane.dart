@@ -3,11 +3,12 @@
 import 'package:flutter/material.dart';
 import '../../../shared/widgets/app_chip_button.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/widgets/app_action_button.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/app_text_field.dart';
 import '../../connection/providers/connection_provider.dart';
+import '../../connection/providers/connection_state.dart';
 
 class InteractivePane extends StatelessWidget {
   final LatLng? currentLocation;
@@ -116,10 +117,11 @@ class InteractivePane extends StatelessWidget {
   }
 
   Widget _buildServerConnectionSection(BuildContext context) {
-    return Consumer<ConnectionProvider>(
-      builder: (context, connectionProvider, _) {
-        final isConnected = connectionProvider.isConnected;
-        final isConnecting = connectionProvider.isConnecting;
+    return Consumer(
+      builder: (context, ref, _) {
+        final connection = ref.watch(connectionProvider);
+        final isConnected = connection.isConnected;
+        final isConnecting = connection.isConnecting;
 
         return SingleChildScrollView(
           padding: const EdgeInsets.symmetric(
@@ -185,7 +187,7 @@ class InteractivePane extends StatelessWidget {
                   onPressed: isConnecting ? null : onConnect,
                 ),
               ] else ...[
-                _buildConnectionInfo(connectionProvider),
+                _buildConnectionInfo(connection),
                 const SizedBox(height: AppTheme.spacingSmall + 2),
                 AppActionButton(
                   label: 'Disconnect',
@@ -202,7 +204,7 @@ class InteractivePane extends StatelessWidget {
     );
   }
 
-  Widget _buildConnectionInfo(ConnectionProvider connectionProvider) {
+  Widget _buildConnectionInfo(ConnectionSessionState connection) {
     return Container(
       padding: const EdgeInsets.all(AppTheme.spacingSmall),
       width: double.infinity,
@@ -212,9 +214,9 @@ class InteractivePane extends StatelessWidget {
         border: Border.all(color: AppTheme.gray200),
       ),
       child: Text(
-        'Connected with room ${connectionProvider.currentRoomId ?? "N/A"}\n'
-        'You: ${connectionProvider.currentUserId ?? "N/A"}\n'
-        'Friends: ${connectionProvider.roomUsers.length} online • ${connectionProvider.connectionStatusMessage ?? "Connected"}',
+        'Connected with room ${connection.roomId ?? "N/A"}\n'
+        'You: ${connection.userId ?? "N/A"}\n'
+        'Friends: ${connection.roomUsers.length} online • ${connection.statusMessage ?? "Connected"}',
         style: const TextStyle(
           fontSize: 12,
           color: AppTheme.successGreen,
@@ -227,9 +229,11 @@ class InteractivePane extends StatelessWidget {
   }
 
   Widget _buildLocationSenderSection(BuildContext context) {
-    return Consumer<ConnectionProvider>(
-      builder: (context, connectionProvider, _) {
-        final isConnected = connectionProvider.isConnected;
+    return Consumer(
+      builder: (context, ref, _) {
+        final isConnected = ref.watch(
+          connectionProvider.select((s) => s.isConnected),
+        );
         final hasLocation = currentLocation != null;
 
         return SingleChildScrollView(

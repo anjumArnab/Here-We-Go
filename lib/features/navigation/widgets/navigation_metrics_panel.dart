@@ -1,8 +1,8 @@
 // ignore_for_file: deprecated_member_use
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../routing/providers/route_provider.dart';
-import 'package:provider/provider.dart';
 import '../data/navigation_metrics.dart';
 import '../../../core/theme/app_theme.dart';
 
@@ -119,9 +119,12 @@ class NavigationMetricsPanel extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Consumer<RouteProvider>(
-            builder: (context, routeProvider, _) {
-              return _buildRouteModeSelector(context, routeProvider);
+          Consumer(
+            builder: (context, ref, _) {
+              final routeMode = ref.watch(
+                routeProvider.select((s) => s.routeMode),
+              );
+              return _buildRouteModeSelector(context, routeMode);
             },
           ),
 
@@ -346,10 +349,7 @@ class NavigationMetricsPanel extends StatelessWidget {
     );
   }
 
-  Widget _buildRouteModeSelector(
-    BuildContext context,
-    RouteProvider routeProvider,
-  ) {
+  Widget _buildRouteModeSelector(BuildContext context, String routeMode) {
     final modes = ['driving', 'walking', 'cycling'];
     final icons = [
       Icons.directions_car,
@@ -360,7 +360,7 @@ class NavigationMetricsPanel extends StatelessWidget {
     return Row(
       children: List.generate(modes.length, (index) {
         final mode = modes[index];
-        final isSelected = routeProvider.routeMode == mode;
+        final isSelected = routeMode == mode;
 
         return Expanded(
           child: Padding(
